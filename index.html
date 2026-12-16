@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>超狂阿明科學模擬</title>
+<meta name="description" content="超狂阿明 (CrazyRM) 製作的化學與科學互動模擬總入口。">
+<link rel="icon" href="logo.png">
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5b6470; --line:#e3e6ea;
+  --accent:#2f6fde; --accent-ink:#fff; --tag:#eef3fc; --tag-ink:#2a5bb8;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#111418; --card:#1a1e24; --ink:#e8ebef; --muted:#9aa4b0; --line:#2a3038;
+    --accent:#5b93f5; --accent-ink:#0b1220; --tag:#1f2a3c; --tag-ink:#9cc0ff;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111418; --card:#1a1e24; --ink:#e8ebef; --muted:#9aa4b0; --line:#2a3038;
+  --accent:#5b93f5; --accent-ink:#0b1220; --tag:#1f2a3c; --tag-ink:#9cc0ff;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;line-height:1.6}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 16px 48px}
+header{display:flex;align-items:center;gap:16px;margin-bottom:8px}
+header img{width:64px;height:64px;border-radius:14px}
+h1{font-size:1.75rem;margin:0}
+.lead{color:var(--muted);margin:4px 0 28px}
+h2{font-size:1.1rem;margin:32px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.card h3{margin:0;font-size:1.02rem}
+.card p{margin:0;color:var(--muted);font-size:.9rem;flex:1}
+.meta{display:flex;gap:6px;flex-wrap:wrap}
+.tag{background:var(--tag);color:var(--tag-ink);font-size:.75rem;padding:2px 8px;border-radius:999px}
+.btn{display:inline-block;text-align:center;background:var(--accent);color:var(--accent-ink);text-decoration:none;
+  padding:8px 12px;border-radius:8px;font-weight:600;font-size:.92rem;border:0;cursor:pointer;font-family:inherit}
+.btn:hover{filter:brightness(1.08)}
+.note{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;color:var(--muted);font-size:.88rem}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:.82rem}
+footer a{color:inherit}
+.footer-brand{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:var(--ink);font-weight:600}
+.footer-brand img{width:24px;height:24px;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="logo.png" alt="超狂阿明 LOGO">
+    <div>
+      <h1>超狂阿明科學模擬</h1>
+    </div>
+  </header>
+  <p class="lead">化學與科學教學用的互動模擬。點「開啟」即可使用，不需安裝或登入。</p>
+
+  <div class="note">標有「Streamlit」的模擬放在 Streamlit Community Cloud，一段時間沒人用會休眠，第一次開啟可能要等 30 秒到 1 分鐘喚醒。有多個節點的模擬，會自動分配到其中一個節點，分散使用人數。</div>
+
+  <div id="list"></div>
+
+  <footer>
+    <div class="footer-brand"><img src="logo.png" alt="">超狂阿明 (CrazyRM)</div>
+    © <span id="year">2026</span> 超狂阿明 (CrazyRM)。本網站與所列模擬除另有標示外，保留所有權利；僅供教學、研究與個人學習使用，<strong>禁止商業使用</strong>。未經同意請勿重製、散布、改作或移除作者資訊。<br>
+    聯絡與支持：
+    <a href="https://bit.ly/crazyrmline" target="_blank" rel="noopener">Line 社群</a>｜
+    <a href="https://portaly.cc/CrazyRM/support" target="_blank" rel="noopener">Portaly</a>｜
+    <a href="mailto:crazyrm01@gmail.com">crazyrm01@gmail.com</a>
+  </footer>
+</div>
+
+<script>
+const S = (sub) => `https://${sub}.streamlit.app/`;
+const nodes = (prefix, from, to, width=3) =>
+  Array.from({length: to-from+1}, (_, i) => S(prefix + String(from+i).padStart(width, '0')));
+
+const SECTIONS = [
+  {title: "原子與分子結構", items: [
+    {name: "Quantum Chemistry Lab", desc: "原子軌域、電子雲與混成軌域的 3D 視覺化。", tags: ["Streamlit", "6 節點"], urls: nodes("orbital", 0, 5)},
+  ]},
+  {title: "分子動力學", items: [
+    {name: "NanoMD Online 預覽", desc: "分子動力學結果的即時觀測儀表板。", tags: ["Streamlit", "6 節點"], urls: nodes("nanomd", 0, 5)},
+    {name: "離子晶體自組裝模擬", desc: "觀察離子如何排列成晶體。", tags: ["Streamlit"], urls: [S("crystal000")]},
+    {name: "離子晶體暴力熔化模擬", desc: "加熱讓離子晶體熔化的分子動力學。", tags: ["Streamlit"], urls: [S("nacemelt000")]},
+    {name: "熔融鹽電解模擬", desc: "電場下熔融鹽中離子的移動。", tags: ["Streamlit"], urls: [S("naclelectric000")]},
+  ]},
+  {title: "光譜", items: [
+    {name: "SpectraFlow Online", desc: "光譜分析：氖燈校正、焰色、日光燈光譜。", tags: ["Streamlit", "11 節點"], urls: [S("spectraflow"), ...nodes("spectraflow", 1, 10)]},
+  ]},
+  {title: "反應動力學與平衡", items: [
+    {name: "碘鐘反應模擬", desc: "碘鐘（Clock Reaction）反應的濃度變化與變色時間。", tags: ["Streamlit"], urls: [S("iodineclockpy-kivonrnasmedmfappk4fgfi")]},
+    {name: "秒錶反應模擬器", desc: "碘鐘反應練習，含燒杯變色動畫。", tags: ["Streamlit"], urls: [S("clockrxnpracticepy-9gvaosn7b9l288jf3qomh4")]},
+    {name: "化學動力學模擬", desc: "任意級數反應的濃度－時間曲線。", tags: ["Streamlit"], urls: [S("kinetics20250204py-clgjehbujkbbwfjhc5kbdt")]},
+    {name: "化學反應模擬器", desc: "反應時間與三種平衡模式。", tags: ["Streamlit"], urls: [S("rxntime")]},
+  ]},
+  {title: "酸鹼與定律", items: [
+    {name: "滴定曲線產生器", desc: "酸鹼滴定曲線，含多質子酸與 Ba(OH)₂。", tags: ["Streamlit"], urls: [S("titrationcurvegit-rs2eterg3ayt4cque55hjz")]},
+    {name: "定比、倍比定律實驗室", desc: "互動實驗理解定比定律與倍比定律。", tags: ["網頁版", "不休眠"], urls: ["https://crazyrming.github.io/chemistry-laws-lab/"]},
+  ]},
+  {title: "實驗數據處理", items: [
+    {name: "通用實驗規劃與繪圖器", desc: "實驗數據擬合、作圖與誤差傳遞。", tags: ["Streamlit", "4 節點"], urls: nodes("uniexp", 0, 3, 1)},
+    {name: "DataFlow 連續量測數據轉換器", desc: "從影片擷取並分析連續量測數據。", tags: ["Streamlit", "6 節點"], urls: nodes("dataflow", 0, 5)},
+  ]},
+];
+
+const list = document.getElementById("list");
+for (const sec of SECTIONS) {
+  const h = document.createElement("h2"); h.textContent = sec.title; list.appendChild(h);
+  const g = document.createElement("div"); g.className = "grid";
+  for (const it of sec.items) {
+    const c = document.createElement("div"); c.className = "card";
+    c.innerHTML = `<h3></h3><p></p><div class="meta"></div>`;
+    c.querySelector("h3").textContent = it.name;
+    c.querySelector("p").textContent = it.desc;
+    const meta = c.querySelector(".meta");
+    for (const t of it.tags) { const s = document.createElement("span"); s.className = "tag"; s.textContent = t; meta.appendChild(s); }
+    const a = document.createElement("a"); a.className = "btn"; a.textContent = "開啟"; a.target = "_blank"; a.rel = "noopener";
+    a.href = it.urls[0];
+    if (it.urls.length > 1) a.addEventListener("click", () => { a.href = it.urls[Math.floor(Math.random() * it.urls.length)]; });
+    c.appendChild(a); g.appendChild(c);
+  }
+  list.appendChild(g);
+}
+document.getElementById("year").textContent = new Date().getFullYear();
+</script>
+</body>
+</html>
