@@ -39,6 +39,7 @@ h2{font-size:1.1rem;margin:32px 0 12px;padding-bottom:6px;border-bottom:1px soli
 .btn{display:inline-block;text-align:center;background:var(--accent);color:var(--accent-ink);text-decoration:none;
   padding:8px 12px;border-radius:8px;font-weight:600;font-size:.92rem;border:0;cursor:pointer;font-family:inherit}
 .btn:hover{filter:brightness(1.08)}
+.alt{font-size:.82rem;color:var(--muted);text-align:center}
 .note{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;color:var(--muted);font-size:.88rem}
 footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:.82rem}
 footer a{color:inherit}
@@ -56,7 +57,7 @@ footer a{color:inherit}
   </header>
   <p class="lead">化學與科學教學用的互動模擬。點「開啟」即可使用，不需安裝或登入。</p>
 
-  <div class="note">標有「Streamlit」的模擬放在 Streamlit Community Cloud，一段時間沒人用會休眠，第一次開啟可能要等 30 秒到 1 分鐘喚醒。有多個節點的模擬，會自動分配到其中一個節點，分散使用人數。</div>
+  <div class="note">標有「網頁版」的模擬直接在瀏覽器執行，隨時秒開。標有「Streamlit」的模擬放在 Streamlit Community Cloud，一段時間沒人用會休眠，第一次開啟可能要等 30 秒到 1 分鐘喚醒。有多個節點的模擬，會自動分配到其中一個節點，分散使用人數。</div>
 
   <div id="list"></div>
 
@@ -89,13 +90,13 @@ const SECTIONS = [
     {name: "SpectraFlow Online", desc: "光譜分析：氖燈校正、焰色、日光燈光譜。", tags: ["Streamlit", "11 節點"], urls: [S("spectraflow"), ...nodes("spectraflow", 1, 10)]},
   ]},
   {title: "反應動力學與平衡", items: [
-    {name: "碘鐘反應模擬", desc: "碘鐘（Clock Reaction）反應的濃度變化與變色時間。", tags: ["Streamlit"], urls: [S("iodineclockpy-kivonrnasmedmfappk4fgfi")]},
+    {name: "碘鐘反應模擬", desc: "碘鐘（Clock Reaction）反應的濃度效應、溫度效應與物種追蹤。", tags: ["網頁版", "不休眠"], urls: ["clock/"], alt: S("iodineclockpy-kivonrnasmedmfappk4fgfi")},
     {name: "秒錶反應模擬器", desc: "碘鐘反應練習，含燒杯變色動畫。", tags: ["Streamlit"], urls: [S("clockrxnpracticepy-9gvaosn7b9l288jf3qomh4")]},
-    {name: "化學動力學模擬", desc: "任意級數反應的濃度－時間曲線。", tags: ["Streamlit"], urls: [S("kinetics20250204py-clgjehbujkbbwfjhc5kbdt")]},
+    {name: "化學動力學模擬", desc: "任意級數反應的濃度－時間曲線，求初始速率與反應級數。", tags: ["網頁版", "不休眠"], urls: ["kinetics/"], alt: S("kinetics20250204py-clgjehbujkbbwfjhc5kbdt")},
     {name: "化學反應模擬器", desc: "反應時間與三種平衡模式。", tags: ["Streamlit"], urls: [S("rxntime")]},
   ]},
   {title: "酸鹼與定律", items: [
-    {name: "滴定曲線產生器", desc: "酸鹼滴定曲線，含多質子酸與 Ba(OH)₂。", tags: ["Streamlit"], urls: [S("titrationcurvegit-rs2eterg3ayt4cque55hjz")]},
+    {name: "滴定曲線產生器", desc: "酸鹼滴定曲線，含多質子酸鹼與疊圖比較。", tags: ["網頁版", "不休眠"], urls: ["titration/"], alt: S("titrationcurvegit-rs2eterg3ayt4cque55hjz")},
     {name: "定比、倍比定律實驗室", desc: "互動實驗理解定比定律與倍比定律。", tags: ["網頁版", "不休眠"], urls: ["https://crazyrming.github.io/chemistry-laws-lab/"]},
   ]},
   {title: "實驗數據處理", items: [
@@ -115,10 +116,12 @@ for (const sec of SECTIONS) {
     c.querySelector("p").textContent = it.desc;
     const meta = c.querySelector(".meta");
     for (const t of it.tags) { const s = document.createElement("span"); s.className = "tag"; s.textContent = t; meta.appendChild(s); }
-    const a = document.createElement("a"); a.className = "btn"; a.textContent = "開啟"; a.target = "_blank"; a.rel = "noopener";
+    const a = document.createElement("a"); a.className = "btn"; a.textContent = "開啟"; if (/^https?:/.test(it.urls[0])) { a.target = "_blank"; a.rel = "noopener"; }
     a.href = it.urls[0];
     if (it.urls.length > 1) a.addEventListener("click", () => { a.href = it.urls[Math.floor(Math.random() * it.urls.length)]; });
-    c.appendChild(a); g.appendChild(c);
+    c.appendChild(a);
+    if (it.alt) { const o = document.createElement("a"); o.className = "alt"; o.href = it.alt; o.target = "_blank"; o.rel = "noopener"; o.textContent = "Streamlit 原版"; c.appendChild(o); }
+    g.appendChild(c);
   }
   list.appendChild(g);
 }

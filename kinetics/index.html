@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>化學動力學模擬</title>
+<meta name="description" content="任意級數反應的濃度－時間曲線、初始速率與反應級數擬合（網頁版）。">
+<link rel="icon" href="../logo.png">
+<link rel="stylesheet" href="../assets/sim.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly-basic.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="../assets/num.js"></script>
+<script src="../assets/brand.js"></script>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="panel">
+    <label for="rxn">請選擇反應式：</label>
+    <select id="rxn"></select>
+    <label>請選擇數據類型：</label>
+    <div class="radios">
+      <label><input type="radio" name="noise" value="1" checked> 擬真數據 (有隨機雜訊)</label>
+      <label><input type="radio" name="noise" value="0"> 模擬數據 (無雜訊)</label>
+    </div>
+    <label for="ratio">調整時間顯示比例：<span id="ratioVal">2.0</span></label>
+    <input type="range" id="ratio" min="1" max="3" step="0.1" value="2">
+    <p class="muted" id="info"></p>
+    <div class="muted">表格1：初始濃度 (M)</div>
+    <div class="tablewrap" id="table1"></div>
+    <button class="btn secondary" id="dl">下載 Excel 檔案</button>
+  </div>
+
+  <div class="panel"><div class="plot" id="fig1"></div></div>
+
+  <div class="panel">
+    <button class="btn" id="bTan">繪製所有序列的切線並顯示 r₀</button>
+    <button class="btn" id="bR0">繪製 r₀ 與 初始濃度關係圖</button>
+    <button class="btn" id="bPow">繪製乘冪擬合結果圖</button>
+    <button class="btn" id="bLog">繪製對數作圖</button>
+    <div id="secTan" hidden><h2>所有序列的切線及 r₀ 結果</h2><div class="plot" id="fig2"></div>
+      <div class="muted">表格2：初始速率 (r₀) 及誤差</div><div class="tablewrap" id="table2"></div></div>
+    <div id="secR0" hidden><h2>r₀ - [X]₀ 關係圖</h2><div class="plot" id="fig3"></div></div>
+    <div id="secPow" hidden><h2>乘冪擬合結果</h2><div id="powMsg" class="err"></div><div class="plot" id="fig4"></div></div>
+    <div id="secLog" hidden><h2>對數作圖結果</h2><div id="logMsg" class="err"></div><div class="plot" id="fig5"></div></div>
+  </div>
+  <p class="muted">說明：對數作圖使用自然對數（與 Python 版相同）。</p>
+</div>
+
+<script>
+const APP = "化學動力學模擬";
+const app = document.getElementById("app");
+app.prepend(Brand.about(APP, "任意級數反應的濃度－時間曲線，以切線求初始速率 r₀，再以乘冪擬合與對數作圖求反應級數。"));
+app.prepend(Brand.header(APP));
+app.append(Brand.footer(APP));
+
+let PRUSSIAN = Brand.prussian();
+const DARK2 = ["#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e", "#e6ab02", "#a6761d", "#666666"];
+const { randn, linspace, polyfit, powerFit, fmt, fmtTable, unifyDecimals, g3 } = Num;
+
+function addNoise(arr, sigma) { return arr.map(v => v + sigma * randn()); }
+
+// ---------- 各反應模擬（與 Python 版相同參數） ----------
+function sim1(noise, mult) { // Ph⁻ + OH⁻
+  const k1 = 0.04, Ph0 = 0.01, OH = [0.3, 0.6, 0.8, 1.0, 1.2];
+  const t = linspace(0, 200 * mult, 2000);
+  const s = unifyDecimals([Ph0, ...OH]).slice(1);
+  const sigma = Math.min(Ph0, ...OH) * 0.005;
+  return { t, curves: OH.map((oh, i) => {
+    let C = t.map(tt => Ph0 * Math.exp(-k1 * oh * tt));
+    if (noise) C = addNoise(C, sigma);
+    return { label: `[OH<sup>−</sup>]<sub>0</sub>=${s[i]} M`, plain: `OH⁻₀=${s[i]} M`, Ph0, OH0: oh, C };
+  }) };
+}
+function sim2(noise, mult) { // H2O2 一級
+  const L = [0.05, 0.07, 0.09, 0.11, 0.13], k = 0.00356;
+  const t = linspace(0, 1000 * mult, 2000), s = unifyDecimals(L), sigma = Math.min(...L) * 0.005;
+  return { t, curves: L.map((c0, i) => {
+    let C = t.map(tt => c0 * Math.exp(-k * tt));
+    if (noise) C = addNoise(C, sigma);
+    return { label: `[H<sub>2</sub>O<sub>2</sub>]<sub>0</sub>=${s[i]} M`, plain: `H₂O₂₀=${s[i]} M`, C0: c0, C };
+  }) };
+}
+function sim3(noise, mult) { // N2O 零級
+  const L = [0.12, 0.10, 0.08, 0.06, 0.04], k = 1e-3;
+  const t = linspace(0, 150 * mult, 2000), s = unifyDecimals(L), sigma = Math.min(...L) * 0.005;
+  return { t, curves: L.map((c0, i) => {
+    let C = t.map(tt => Math.max(c0 - k * tt, 0));
+    if (noise) C = addNoise(C, sigma).map(v => Math.max(v, 0));
+    return { label: `[N<sub>2</sub>O]<sub>0</sub>=${s[i]} M`, plain: `N₂O₀=${s[i]} M`, C0: c0, C };
+  }) };
+}
+function sim4(noise, mult) { // HI 二級
+  const L = [0.01, 0.02, 0.03, 0.04, 0.05], k = 1e-3;
+  const t = linspace(0, 20000 * mult, 2000), s = unifyDecimals(L), sigma = Math.min(...L) * 0.005;
+  return { t, curves: L.map((c0, i) => {
+    let C = t.map(tt => 1 / (1 / c0 + k * tt));
+    if (noise) C = addNoise(C, sigma);
+    return { label: `[HI]<sub>0</sub>=${s[i]} M`, plain: `HI₀=${s[i]} M`, C0: c0, C };
+  }) };
+}
+function sim5(noise, mult) { // H2 + Br2，RK4
+  const k5 = 1.0e6, H20 = 1.0e-3, B = [1e-6, 2e-6, 3e-6, 4e-6, 5e-6];
+  const s = unifyDecimals([H20, ...B]).slice(1);
+  const base = 5e-6, steps = 2000, dt = base * mult / steps;
+  const t = linspace(0, base * mult, steps + 1).map(v => v * 1e6);
+  const rate = (H2, Br2) => k5 * H2 * Math.sqrt(Math.max(Br2, 0));
+  const ode = (H2, Br2) => { const r = rate(H2, Br2); return [-r, -r, 2 * r]; };
+  return { t, curves: B.map((b0, i) => {
+    let H2 = H20, Br2 = b0, HBr = 0; const vals = [Br2];
+    for (let n = 0; n < steps; n++) {
+      const k1 = ode(H2, Br2);
+      const k2 = ode(H2 + .5 * dt * k1[0], Br2 + .5 * dt * k1[1]);
+      const k3 = ode(H2 + .5 * dt * k2[0], Br2 + .5 * dt * k2[1]);
+      const k4 = ode(H2 + dt * k3[0], Br2 + dt * k3[1]);
+      H2 = Math.max(H2 + dt / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]), 0);
+      Br2 = Math.max(Br2 + dt / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]), 0);
+      HBr = Math.max(HBr + dt / 6 * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]), 0);
+      vals.push(Br2);
+    }
+    const C = noise ? addNoise(vals, b0 * 0.005) : vals;
+    return { label: `[Br<sub>2</sub>]<sub>0</sub>=${s[i]} M`, plain: `Br₂₀=${s[i]} M`, H20, Br20: b0, C };
+  }) };
+}
+
+const RX = {
+  "1": { name: "2H₂O₂ → 2H₂O + O₂", f: sim2, unit: "s", base: 1000, sp: "[H<sub>2</sub>O<sub>2</sub>]", sp0: "[H<sub>2</sub>O<sub>2</sub>]<sub>0</sub>" },
+  "2": { name: "2N₂O → 2N₂ + O₂ (Pt catalyst)", f: sim3, unit: "s", base: 150, sp: "[N<sub>2</sub>O]", sp0: "[N<sub>2</sub>O]<sub>0</sub>" },
+  "3": { name: "2HI → H₂ + I₂", f: sim4, unit: "s", base: 20000, sp: "[HI]", sp0: "[HI]<sub>0</sub>" },
+  "4": { name: "H₂ + Br₂ → 2HBr", f: sim5, unit: "μs", base: 5e-6, sp: "[Br<sub>2</sub>]", sp0: "[Br<sub>2</sub>]<sub>0</sub>" },
+  "5": { name: "Ph⁻(紫紅) + OH⁻ → Ph²⁻(無色)", f: sim1, unit: "s", base: 200, sp: "[Ph<sup>−</sup>]", sp0: "[OH<sup>−</sup>]<sub>0</sub>" },
+};
+
+const $ = id => document.getElementById(id);
+const sel = $("rxn");
+for (const k in RX) sel.add(new Option(`${k}. ${RX[k].name}`, k));
+
+let S = null; // 目前狀態 {key, t, curves, r0, r0err, C0}
+
+function initCols(key, c) {
+  if (key === "1") return { "[H₂O₂]₀ (M)": c.C0 };
+  if (key === "2") return { "[N₂O]₀ (M)": c.C0 };
+  if (key === "3") return { "[HI]₀ (M)": c.C0 };
+  if (key === "4") return { "[H₂]₀ (M)": c.H20, "[Br₂]₀ (M)": c.Br20 };
+  return { "[Ph⁻]₀ (M)": c.Ph0, "[OH⁻]₀ (M)": c.OH0 };
+}
+function renderTable(el, rows) {
+  const cols = Object.keys(rows[0]);
+  el.innerHTML = `<table><thead><tr><th></th>${cols.map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${
+    rows.map((r, i) => `<tr><th>${i + 1}</th>${cols.map(c => `<td>${r[c]}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+const axisT = () => `時間 (${RX[S.key].unit})`;
+const r0Unit = () => RX[S.key].unit === "s" ? "M/s" : "M/μs";
+
+function generate() {
+  PRUSSIAN = Brand.prussian();
+  const key = sel.value, noise = document.querySelector("input[name=noise]:checked").value === "1";
+  const mult = parseFloat($("ratio").value);
+  const { t, curves } = RX[key].f(noise, mult);
+  S = { key, t, curves, r0: null };
+  const R = RX[key];
+  $("info").innerHTML = `已生成 ${curves.length} 組數據（每組 2000 個數據點）。<br>` +
+    (R.unit === "s" ? `時間軸顯示至 ${+(mult * R.base).toFixed(6)} 秒。` : `時間軸顯示至 ${(mult * R.base * 1e6).toFixed(2)} 微秒。`);
+  renderTable($("table1"), curves.map(c => Object.fromEntries(Object.entries(initCols(key, c)).map(([k, v]) => [k, fmtTable(v)]))));
+  ["secTan", "secR0", "secPow", "secLog"].forEach(id => $(id).hidden = true);
+  Plotly.react("fig1", curves.map((c, i) => ({ x: t, y: c.C, name: c.label, mode: "lines", line: { color: DARK2[i], width: 1.5 }, opacity: 0.6 })),
+    Brand.layout({ title: { text: `濃度 ${R.sp} - 時間(t) 關係圖` }, xaxis: { title: axisT() }, yaxis: { title: `${R.sp} (M)` } }), Brand.config);
+}
+
+function computeR0() {
+  const { t, curves, key } = S;
+  const R = { r0: [], r0err: [], fits: [] };
+  for (const c of curves) {
+    const { p, cov } = polyfit(t.slice(0, 100), c.C.slice(0, 100), 2);
+    R.r0.push(Math.abs(p[1])); R.r0err.push(Math.sqrt(cov[1][1])); R.fits.push(p);
+  }
+  R.C0 = curves.map(c => key === "5" ? c.OH0 : key === "4" ? c.Br20 : c.C0);
+  return R;
+}
+
+function showTangent() {
+  $("secTan").hidden = false; // 先顯示再繪圖，Plotly 才量得到寬度
+  Object.assign(S, computeR0()); // 與 Python 版相同：只有切線步驟會保存 r₀ 供後續擬合使用
+  const { t, curves } = S, traces = [];
+  curves.forEach((c, i) => {
+    traces.push({ x: t, y: c.C, mode: "lines", line: { color: DARK2[i], width: 1.5 }, opacity: 0.6, showlegend: false });
+    const p = S.fits[i], r0 = p[1];
+    let tt;
+    if (r0 < 0) { const tmax = r0 !== 0 ? -p[2] / r0 : t[249]; tt = t.filter(v => v <= tmax); }
+    else tt = t.slice(0, 250);
+    traces.push({ x: tt, y: tt.map(v => p[2] + r0 * v), mode: "lines", line: { color: DARK2[i], width: 2, dash: "dash" },
+      name: `r<sub>0</sub> = ${fmt(Math.abs(r0))} ± ${fmt(S.r0err[i])}` });
+  });
+  Plotly.react("fig2", traces, Brand.layout({ title: { text: "C(t) 圖與各序列初始瞬時速率" }, xaxis: { title: axisT() }, yaxis: { title: `${RX[S.key].sp} (M)` },
+    shapes: [{ type: "rect", xref: "x", yref: "paper", x0: t[0], x1: t[99], y0: 0, y1: 1, fillcolor: PRUSSIAN, opacity: 0.1, line: { width: 0 } }] }), Brand.config);
+  renderTable($("table2"), curves.map((c, i) => Object.assign(
+    Object.fromEntries(Object.entries(initCols(S.key, c)).map(([k, v]) => [k, fmtTable(v)])),
+    { [`r₀ (${r0Unit()})`]: fmtTable(S.r0[i]), [`r₀ 誤差 (${r0Unit()})`]: fmtTable(S.r0err[i]) })));
+}
+
+const pts = (x, y, e) => ({ x, y, error_y: { type: "data", array: e, visible: true, color: PRUSSIAN }, mode: "markers+text",
+  marker: { color: PRUSSIAN, size: 8, opacity: 0.6 }, text: x.map((_, i) => String(i + 1)), textposition: "top center",
+  textfont: { color: PRUSSIAN, size: 11 }, showlegend: false });
+
+function showR0() {
+  $("secR0").hidden = false;
+  const R = S.r0 ? S : computeR0();
+  Plotly.react("fig3", [pts(R.C0, R.r0, R.r0err)], Brand.layout({ title: { text: "r<sub>0</sub> - [X]<sub>0</sub> 關係圖" },
+    xaxis: { title: `${RX[S.key].sp0} (M)`, rangemode: "tozero" }, yaxis: { title: `r<sub>0</sub> (${r0Unit()})`, rangemode: "tozero" } }), Brand.config);
+}
+
+function showPow() {
+  $("secPow").hidden = false;
+  if (!S.r0) { $("powMsg").textContent = "請先繪製切線並顯示 r₀ 以產生必要數據。"; Plotly.purge("fig4"); return; }
+  $("powMsg").textContent = "";
+  let res;
+  try { res = powerFit(S.C0, S.r0, S.r0err); } catch (e) { $("powMsg").textContent = "乘冪擬合發生錯誤：" + e.message; return; }
+  const { a: k, b, pcov } = res, kErr = Math.sqrt(pcov[0][0]), bErr = Math.sqrt(pcov[1][1]);
+  const model = x => k * Math.pow(x, b);
+  const mean = S.r0.reduce((s, v) => s + v, 0) / S.r0.length;
+  const ssRes = S.r0.reduce((s, v, i) => s + (v - model(S.C0[i])) ** 2, 0), ssTot = S.r0.reduce((s, v) => s + (v - mean) ** 2, 0);
+  const R2 = 1 - ssRes / ssTot;
+  const xmin = Math.min(...S.C0), xmax = Math.max(...S.C0), xf = linspace(0, xmax, 200);
+  const solid = xf.filter(x => x >= xmin), dashed = xf.filter(x => x < xmin);
+  Plotly.react("fig4", [pts(S.C0, S.r0, S.r0err),
+    { x: dashed, y: dashed.map(model), mode: "lines", line: { color: PRUSSIAN, width: 2, dash: "dash" }, showlegend: false },
+    { x: solid, y: solid.map(model), mode: "lines", line: { color: PRUSSIAN, width: 2 },
+      name: `r = k[X]<sup>b</sup>, R<sup>2</sup>=${g3(R2)}<br>k=${fmt(k)} ± ${fmt(kErr)}<br>b=${fmt(b)} ± ${fmt(bErr)}` }],
+    Brand.layout({ title: { text: "乘冪擬合圖" }, xaxis: { title: `${RX[S.key].sp0} (M)`, rangemode: "tozero" },
+      yaxis: { title: `r<sub>0</sub> (${r0Unit()})`, rangemode: "tozero" }, legend: { x: 0.02, y: 0.98 } }), Brand.config);
+}
+
+function showLog() {
+  $("secLog").hidden = false;
+  if (!S.r0) { $("logMsg").textContent = "請先繪製切線並顯示 r₀ 以產生必要數據。"; Plotly.purge("fig5"); return; }
+  $("logMsg").textContent = "";
+  const lx = S.C0.map(Math.log), ly = S.r0.map(Math.log), le = S.r0err.map((e, i) => e / S.r0[i]);
+  const { p, cov } = polyfit(lx, ly, 1, le.map(e => 1 / e));
+  const slope = p[0], icpt = p[1], sErr = Math.sqrt(cov[0][0]), iErr = Math.sqrt(cov[1][1]);
+  const mean = ly.reduce((s, v) => s + v, 0) / ly.length;
+  const R2 = 1 - ly.reduce((s, v, i) => s + (v - (icpt + slope * lx[i])) ** 2, 0) / ly.reduce((s, v) => s + (v - mean) ** 2, 0);
+  const xf = linspace(Math.min(...lx), Math.max(...lx), 100);
+  Plotly.react("fig5", [pts(lx, ly, le), { x: xf, y: xf.map(x => icpt + slope * x), mode: "lines", line: { color: PRUSSIAN, width: 2 },
+    name: `log(r) = log(k) + b·log([X]), R<sup>2</sup>=${g3(R2)}<br>log(k)=${fmt(icpt)} ± ${fmt(iErr)}<br>b=${fmt(slope)} ± ${fmt(sErr)}` }],
+    Brand.layout({ title: { text: "對數作圖" }, xaxis: { title: `log(${RX[S.key].sp0})` }, yaxis: { title: "log(r<sub>0</sub>)" }, legend: { x: 0.02, y: 0.98 } }), Brand.config);
+}
+
+function downloadXlsx() {
+  const rows = S.t.map((tt, i) => Object.assign({ "時間": tt }, Object.fromEntries(S.curves.map(c => [c.plain, c.C[i]]))));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Sheet1");
+  XLSX.writeFile(wb, "simulation_data.xlsx");
+}
+
+sel.addEventListener("change", generate);
+document.querySelectorAll("input[name=noise]").forEach(r => r.addEventListener("change", generate));
+$("ratio").addEventListener("input", () => $("ratioVal").textContent = (+$("ratio").value).toFixed(1));
+$("ratio").addEventListener("change", generate);
+$("bTan").onclick = showTangent; $("bR0").onclick = showR0; $("bPow").onclick = showPow; $("bLog").onclick = showLog;
+$("dl").onclick = downloadXlsx;
+generate();
+</script>
+</body>
+</html>

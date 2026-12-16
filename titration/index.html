@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>滴定曲線產生器</title>
+<meta name="description" content="酸鹼滴定曲線產生器：多質子酸鹼、當量點、疊圖比較（網頁版）。">
+<link rel="icon" href="../logo.png">
+<link rel="stylesheet" href="../assets/sim.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly-basic.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="titration-core.js"></script>
+<script src="../assets/brand.js"></script>
+<style>
+.grp{border-top:1px dashed var(--line);margin-top:14px;padding-top:6px}
+.checks{display:flex;flex-wrap:wrap;gap:6px 18px}
+.checks label{display:inline-flex;align-items:center;gap:6px;font-weight:400;margin:4px 0}
+.info{background:var(--soft);border-radius:8px;padding:8px 12px;font-size:.9rem;margin:8px 0}
+.plot.tall{height:520px}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="panel">
+    <label for="lang">選擇語言 / Select Language:</label>
+    <select id="lang"><option>中文</option><option>English</option></select>
+  </div>
+  <div class="panel" id="analytes"></div>
+  <div class="panel" id="titrant"></div>
+  <div class="panel" id="legendOpts"></div>
+  <div class="panel"><div class="plot tall" id="fig"></div></div>
+  <div class="panel" id="downloads"></div>
+</div>
+
+<script>
+const APP = "滴定曲線產生器 | Titration Curve Generator";
+const app = document.getElementById("app");
+app.prepend(Brand.about(APP, "設定分析物與滴定液，計算並繪製酸鹼滴定曲線、標示各當量點，最多可三組疊圖比較。"));
+app.prepend(Brand.header(APP));
+app.append(Brand.footer(APP));
+const { computePHAcid, computePHBase } = Titration;
+const COLORS = () => [Brand.prussian(), "darkorange", Brand.dark() ? "#4caf50" : "forestgreen"];
+
+const SUBS = {
+  "中文": {
+    acid: {
+      1: { "鹽酸 (HCl)": [-6.3], "醋酸 (CH3COOH)": [4.76], "甲酸 (HCOOH)": [3.75], "鄰苯二甲酸氫鉀 (KHP)": [5.41], "氯化銨 (NH4Cl)": [9.25], "硝酸 (HNO3)": [-1.37], "次磷酸 (H3PO2)": [1.23] },
+      2: { "硫酸 (H2SO4)": [-3.0, 1.99], "碳酸 (H2CO3)": [6.35, 10.33], "草酸 (H2C2O4)": [1.27, 4.27], "順丁烯二酸 (Maleic acid)": [1.92, 6.58], "反丁烯二酸 (Fumaric acid)": [3.03, 4.54], "蘋果酸 (Malic acid)": [3.40, 5.20] },
+      3: { "磷酸 (H3PO4)": [2.15, 7.20, 12.35], "檸檬酸 (Citric acid)": [3.13, 4.76, 6.40] },
+    },
+    base: {
+      1: { "氫氧化鈉 (NaOH)": [-0.2], "氨 (NH3)": [4.75], "氫氧化鉀 (KOH)": [-0.2] },
+      2: { "碳酸鈉 (Na2CO3)": [3.67, 7.65], "氫氧化鋇 (Ba(OH)2)": [0.15, 0.64] },
+      3: { "某三元弱鹼": [4.3, 7.3, 10.3] },
+    },
+  },
+  "English": {
+    acid: {
+      1: { "Hydrochloric acid (HCl)": [-6.3], "Acetic acid (CH3COOH)": [4.76], "Formic acid (HCOOH)": [3.75], "Potassium hydrogen phthalate (KHP)": [5.41], "Ammonium chloride (NH4Cl)": [9.25], "Nitric acid (HNO3)": [-1.37], "Hypophosphorous acid (H3PO2)": [1.23] },
+      2: { "Sulfuric acid (H2SO4)": [-3.0, 1.99], "Carbonic acid (H2CO3)": [6.35, 10.33], "Oxalic acid (H2C2O4)": [1.27, 4.27], "Maleic acid (Maleic acid)": [1.92, 6.58], "Fumaric acid (Fumaric acid)": [3.03, 4.54], "Malic acid (Malic acid)": [3.40, 5.20] },
+      3: { "Phosphoric acid (H3PO4)": [2.15, 7.20, 12.35], "Citric acid (Citric acid)": [3.13, 4.76, 6.40] },
+    },
+    base: {
+      1: { "Sodium hydroxide (NaOH)": [-0.2], "Ammonia (NH3)": [4.75], "Potassium hydroxide (KOH)": [-0.2] },
+      2: { "Sodium carbonate (Na2CO3)": [3.67, 7.65], "Barium hydroxide (Ba(OH)2)": [0.15, 0.64] },
+      3: { "Some triprotic weak base": [4.3, 7.3, 10.3] },
+    },
+  },
+};
+
+const T = {
+  analyteHdr: { "中文": "1. 分析物參數", "English": "1. Analyte Parameters" },
+  type: { "中文": "1-1. 分析物 (請選擇酸或鹼):", "English": "1-1. Analyte (Select Acid or Base):" },
+  nval: { "中文": "1-2. 分析物的元數 (Number of ionizable protons/groups):", "English": "1-2. Number of Ionizable Groups:" },
+  choice: { "中文": "1-3. 分析物：", "English": "1-3. Analyte:" },
+  vol: { "中文": "1-4. 分析物體積 (mL):", "English": "1-4. Analyte Volume (mL):" },
+  conc: { "中文": "1-5. 分析物濃度 (M):", "English": "1-5. Analyte Concentration (M):" },
+  custom: { "中文": "自行輸入 (Custom)", "English": "Custom Input" },
+  diss: { "中文": "請自行輸入解離參數", "English": "Please enter dissociation parameters" },
+  overlay: { "中文": "疊圖模式：加入第二個滴定曲線", "English": "Overlay Mode: Add Second Titration Curve" },
+  third: { "中文": "加入第三滴定曲線", "English": "Add Third Titration Curve" },
+  secondHdr: { "中文": "第二組分析物參數", "English": "Second Analyte Parameters" },
+  thirdHdr: { "中文": "第三組分析物參數", "English": "Third Analyte Parameters" },
+  titHdr: { "中文": "2. 滴定液參數", "English": "2. Titrant Parameters" },
+  titConc: { "中文": "2-1. 滴定液 ({t}) 濃度 (M):", "English": "2-1. Titrant ({t}) Concentration (M):" },
+  titVol: { "中文": "2-2. 滴定液總體積 (mL):", "English": "2-2. Total Titrant Volume (mL):" },
+  eqInfo: { "中文": "預設第一當量點：{v} mL，建議滴定液總體積：{t} mL", "English": "Default equivalence point: {v} mL, Recommended total titrant volume: {t} mL" },
+  legHdr: { "中文": "3. 圖例顯示選項", "English": "3. Legend Display Options" },
+  dlHdr: { "中文": "4. 下載選項", "English": "4. Download Options" },
+  dlX: { "中文": "下載數據 (Excel)", "English": "Download Data (Excel)" },
+  dlP: { "中文": "下載圖檔 (PNG)", "English": "Download Figure (PNG)" },
+  dlS: { "中文": "下載圖檔 (SVG)", "English": "Download Figure (SVG)" },
+  xlab: { "中文": "滴定體積 V (mL)", "English": "Titrant Volume V (mL)" },
+  defName: { "中文": "自訂物質", "English": "Custom Analyte" },
+};
+const LEG = [["equiv_marker", "當量點標記", "Equivalence Point Markers"], ["equiv_value", "當量點數值", "Equivalence Point Values"],
+  ["pK_values", "pK 值", "pK Values"], ["legend", "圖例", "Legend"], ["analyte_conc", "分析物濃度", "Analyte Concentration"],
+  ["analyte_vol", "分析物體積", "Analyte Volume"], ["titrant_conc", "滴定液濃度", "Titrant Concentration"]];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let L = "中文";
+
+// Python 的 f"{x:.2f}" / f"{x:.6f}" 顯示預設值；輸入值夾在 [1e-6, 1e4]
+const defStr = v => v >= 0.01 ? v.toFixed(2) : v.toFixed(6);
+function readNum(el, def) { const v = parseFloat(el.value); return isFinite(v) && el.value.trim() !== "" ? Math.max(1e-6, Math.min(v, 1e4)) : def; }
+// Python float 的 str()：整數加 .0、極小/極大用 e 記號
+function pyFloat(x) {
+  if (Number.isInteger(x) && Math.abs(x) < 1e16) return x.toFixed(1);
+  if (x !== 0 && (Math.abs(x) < 1e-4 || Math.abs(x) >= 1e16)) {
+    const [m, e] = x.toExponential().split("e"); const n = parseInt(e, 10);
+    return `${m}e${n < 0 ? "-" : "+"}${String(Math.abs(n)).padStart(2, "0")}`;
+  }
+  return String(x);
+}
+// 化學式加下標：英文字母或右括號後的數字 → 下標
+const formula = f => esc(f).replace(/([A-Za-z\)])(\d+)/g, "$1<sub>$2</sub>");
+// 「名稱 (化學式)」→ 名稱 (粗體化學式)；以最外層括號配對（修正原版 Ba(OH)2 被截斷的問題）
+function splitName(name) {
+  const i = name.indexOf("(");
+  if (i < 0) return null;
+  let depth = 0;
+  for (let j = i; j < name.length; j++) {
+    if (name[j] === "(") depth++;
+    else if (name[j] === ")" && --depth === 0) return { pre: name.slice(0, i).trim(), f: name.slice(i + 1, j).trim(), post: name.slice(j + 1).trim() };
+  }
+  return null;
+}
+function titleName(name) {
+  const s = splitName(name);
+  return s ? `${esc(s.pre)} (<b>${formula(s.f)}</b>)${s.post ? " " + esc(s.post) : ""}` : esc(name);
+}
+function legendName(name) {
+  if (L === "English") { const s = splitName(name); return `<b>${s ? formula(s.f) : esc(name)}</b>`; }
+  return titleName(name);
+}
+
+// ---------- 分析物表單 ----------
+// 每組：{type:'acid'|'base', n, choice, vol, conc, name, pk:[]}
+function analyteForm(idx, def) {
+  const box = document.createElement("div");
+  box.className = idx ? "grp" : "";
+  const p = idx ? `(${["", "second", "third"][idx]}) ` : "";
+  const typeOpts = L === "中文" ? ["酸", "鹼"] : ["Acid", "Base"];
+  box.innerHTML = `
+    <label>${p}${T.type[L]}</label><select class="type">${typeOpts.map((o, i) => `<option value="${i ? "base" : "acid"}">${o}</option>`).join("")}</select>
+    <label>${p}${idx ? "1-2. " + (L === "中文" ? "分析物的元數:" : "Number of Ionizable Groups:") : T.nval[L]}</label>
+    <select class="n"><option>1</option><option>2</option><option>3</option></select>
+    <label>${p}${T.choice[L]}</label><select class="choice"></select>
+    <div class="customName" hidden><label>${p}${T.choice[L]}${T.custom[L]}</label><input class="name" type="text"></div>
+    <div class="row"><div><label>${p}${T.vol[L]}</label><input class="vol" type="text" inputmode="decimal"></div>
+    <div><label>${p}${T.conc[L]}</label><input class="conc" type="text" inputmode="decimal"></div></div>
+    <div class="pks" hidden><h2 style="margin-top:12px">${T.diss[L]}</h2><div class="pkInputs row"></div></div>`;
+  const q = s => box.querySelector(s);
+  const d = def || { type: "acid", n: 1, choice: null, vol: 25.0, conc: 0.1, name: T.defName[L], pk: [] };
+  q(".type").value = d.type; q(".n").value = String(d.n);
+  q(".vol").value = defStr(d.vol); q(".conc").value = defStr(d.conc); q(".name").value = d.name;
+
+  function fillChoices(keep) {
+    const subs = SUBS[L][q(".type").value][q(".n").value];
+    const opts = [...Object.keys(subs), T.custom[L]];
+    q(".choice").innerHTML = opts.map(o => `<option>${esc(o)}</option>`).join("");
+    q(".choice").value = keep && opts.includes(keep) ? keep : opts[0];
+  }
+  function fillPk() {
+    const custom = q(".choice").value === T.custom[L];
+    q(".customName").hidden = !custom; q(".pks").hidden = !custom;
+    if (!custom) return;
+    const acid = q(".type").value === "acid", n = +q(".n").value, box2 = q(".pkInputs");
+    const prev = [...box2.querySelectorAll("input")].map(i => i.value);
+    box2.innerHTML = Array.from({ length: n }, (_, i) => {
+      const dv = prev[i] ?? (d.pk[i] !== undefined && d.type === q(".type").value ? (+d.pk[i].toFixed(2)) : (i === 0 ? 4.0 : (acid ? 9.0 : 7.0)));
+      const lab = L === "English" ? `Step ${i + 1} ${acid ? "pKa" : "pKb"}:` : `第 ${i + 1} 階 ${acid ? "pKa" : "pKb"} 值:`;
+      return `<div><label>${p}${lab}</label><input type="number" step="0.1" value="${dv}"></div>`;
+    }).join("");
+    box2.querySelectorAll("input").forEach(i => i.addEventListener("input", render));
+  }
+  fillChoices(d.choice);
+  fillPk();
+  q(".type").addEventListener("change", () => { q(".pkInputs").innerHTML = ""; fillChoices(); fillPk(); render(); });
+  q(".n").addEventListener("change", () => { fillChoices(); fillPk(); render(); });
+  q(".choice").addEventListener("change", () => { fillPk(); render(); });
+  ["vol", "conc", "name"].forEach(c => q("." + c).addEventListener("input", render));
+
+  box.read = () => {
+    const type = q(".type").value, n = +q(".n").value, choice = q(".choice").value, custom = choice === T.custom[L];
+    const pk = custom ? [...q(".pkInputs").querySelectorAll("input")].map(i => parseFloat(i.value) || 0) : SUBS[L][type][n][choice];
+    return { type, n, choice, custom, name: custom ? q(".name").value : choice, vol: readNum(q(".vol"), d.vol), conc: readNum(q(".conc"), d.conc), pk, K: pk.map(v => 10 ** -v) };
+  };
+  return box;
+}
+
+let forms = [], titVolTouched = false;
+
+function buildUI() {
+  const A = $("analytes");
+  A.innerHTML = `<h2>${T.analyteHdr[L]}</h2>`;
+  forms = [analyteForm(0)];
+  A.append(forms[0]);
+  const ov = document.createElement("div");
+  ov.innerHTML = `<div class="checks" style="margin-top:12px"><label><input type="checkbox" id="ov2"> ${T.overlay[L]}</label></div>
+    <div id="sec2"></div><div id="ov3wrap" hidden class="checks"><label><input type="checkbox" id="ov3"> ${T.third[L]}</label></div><div id="sec3"></div>`;
+  A.append(ov);
+  $("ov2").addEventListener("change", () => {
+    $("sec2").innerHTML = ""; $("sec3").innerHTML = ""; $("ov3").checked = false; forms.length = 1;
+    if ($("ov2").checked) {
+      const h = document.createElement("h2"); h.style.marginTop = "14px"; h.textContent = T.secondHdr[L];
+      forms[1] = analyteForm(1, forms[0].read()); $("sec2").append(h, forms[1]);
+    }
+    $("ov3wrap").hidden = !$("ov2").checked; render();
+  });
+  $("ov3").addEventListener("change", () => {
+    $("sec3").innerHTML = ""; forms.length = 2;
+    if ($("ov3").checked) {
+      const h = document.createElement("h2"); h.style.marginTop = "14px"; h.textContent = T.thirdHdr[L];
+      forms[2] = analyteForm(2, forms[1].read()); $("sec3").append(h, forms[2]);
+    }
+    render();
+  });
+
+  $("titrant").innerHTML = `<h2>${T.titHdr[L]}</h2><label id="titConcLab"></label><input id="titConc" type="text" inputmode="decimal" value="0.10">
+    <div class="info" id="eqInfo"></div><label>${T.titVol[L]}</label><input id="titVol" type="text" inputmode="decimal">`;
+  titVolTouched = false;
+  $("titConc").addEventListener("input", render);
+  $("titVol").addEventListener("input", () => { titVolTouched = true; render(); });
+
+  $("legendOpts").innerHTML = `<h2>${T.legHdr[L]}</h2><div class="checks">${LEG.map(([k, zh, en]) => `<label><input type="checkbox" data-k="${k}" checked> ${L === "中文" ? zh : en}</label>`).join("")}</div>`;
+  $("legendOpts").querySelectorAll("input").forEach(i => i.addEventListener("change", render));
+
+  $("downloads").innerHTML = `<h2>${T.dlHdr[L]}</h2><button class="btn secondary" id="dlX">${T.dlX[L]}</button><button class="btn secondary" id="dlP">${T.dlP[L]}</button><button class="btn secondary" id="dlS">${T.dlS[L]}</button>`;
+  $("dlX").onclick = dlExcel; $("dlP").onclick = () => dlImage("png"); $("dlS").onclick = () => dlImage("svg");
+  render();
+}
+
+const curve = (a, Ct, Vtot) => {
+  const V = Array.from({ length: 400 }, (_, i) => (Vtot * i / 399) / 1000);
+  const fn = a.type === "acid" ? computePHAcid : computePHBase;
+  const pH = V.map(v => fn(v, a.vol / 1000, a.conc, Ct, a.K));
+  const moles = a.conc * a.vol / 1000;
+  const eqV = Array.from({ length: a.n }, (_, k) => (k + 1) * moles / Ct);
+  return { V: V.map(v => v * 1000), pH, eqV: eqV.map(v => v * 1000), eqPH: eqV.map(v => fn(v, a.vol / 1000, a.conc, Ct, a.K)) };
+};
+
+let lastData = null;
+function render() {
+  const A = forms.map(f => f.read()), main = A[0];
+  const tit = main.type === "acid" ? "NaOH" : "HCl";
+  $("titConcLab").textContent = T.titConc[L].replace("{t}", tit);
+  const Ct = readNum($("titConc"), 0.1);
+  const firstEq = (main.conc * main.vol / 1000) / Ct * 1000, defTot = (main.n + 1) * firstEq;
+  $("eqInfo").textContent = T.eqInfo[L].replace("{v}", firstEq.toFixed(2)).replace("{t}", defTot.toFixed(2));
+  if (!titVolTouched) $("titVol").value = defStr(defTot);
+  const Vtot = readNum($("titVol"), defTot);
+  const O = Object.fromEntries([...$("legendOpts").querySelectorAll("input")].map(i => [i.dataset.k, i.checked]));
+
+  const traces = [], ann = [], C = COLORS();
+  const xoff = Vtot * 1.1 * 0.01;
+  A.forEach((a, i) => {
+    const c = curve(a, Ct, Vtot);
+    if (i === 0) lastData = c;
+    const det = []; if (O.analyte_conc) det.push(`${pyFloat(a.conc)} M`); if (O.analyte_vol) det.push(`${pyFloat(a.vol)} mL`);
+    traces.push({ x: c.V, y: c.pH, mode: "lines", line: { color: C[i], width: 2 }, opacity: 0.6,
+      name: legendName(a.name) + (det.length ? ` (${det.join(", ")})` : ""), hovertemplate: "V=%{x:.2f} mL<br>pH=%{y:.2f}<extra></extra>" });
+    const ok = c.eqV.map((v, k) => v >= 0 && isFinite(c.eqPH[k]));
+    const ex = c.eqV.filter((_, k) => ok[k]), ey = c.eqPH.filter((_, k) => ok[k]);
+    if (O.equiv_marker) traces.push({ x: ex, y: ey, mode: "markers", marker: { color: C[i], size: 9, opacity: 0.6 }, showlegend: false, hoverinfo: "skip" });
+    if (O.equiv_value) traces.push({ x: ex.map(v => v + xoff), y: ey, mode: "text", text: ex.map((v, k) => `(${v.toFixed(2)}, ${ey[k].toFixed(2)})`),
+      textposition: "middle right", textfont: { color: C[i], size: 12 }, showlegend: false, hoverinfo: "skip" });
+  });
+  if (A.length === 1) traces.push({ x: [null], y: [null], mode: "lines", line: { width: 0 }, name: tit + (O.titrant_conc ? ` (${pyFloat(Ct)} M)` : ""), hoverinfo: "skip" });
+
+  const pkStr = a => a.pk.map((p, i) => `pK<sub>${a.type === "acid" ? "a" : "b"}${i + 1}</sub>=${(-Math.log10(a.K[i])).toFixed(1)}`).join(", ");
+  const sub = O.pK_values ? A.map(pkStr).join(" / ") : "";
+  let title;
+  if (L === "中文") title = A.length === 1 ? `${titleName(main.name)}以${tit}滴定之滴定曲線` : (A.length === 3 ? "多組疊圖滴定曲線" : "雙組疊圖滴定曲線");
+  else title = `${titleName(main.name)} Titrated by ${tit}`;
+
+  const narrow = window.innerWidth < 640;
+  const legend = main.type === "base" ? { x: 0.01, y: 0.01, xanchor: "left", yanchor: "bottom" } : { x: 0.01, y: 0.99, xanchor: "left", yanchor: "top" };
+  Plotly.react("fig", traces, Brand.layout({
+    title: { text: `<b>${title}</b>` + (sub ? `<br><span style="font-size:${narrow ? 11 : 13}px">${sub}</span>` : ""), y: 0.97 },
+    margin: { t: sub ? 80 : 56 },
+    showlegend: O.legend, legend: Object.assign({ bgcolor: "rgba(255,255,255,0)" }, legend),
+    xaxis: { title: `<b>${T.xlab[L]}</b>` }, yaxis: { title: { text: "<b>pH</b>" } },
+  }), Brand.config);
+  if (narrow) Plotly.relayout("fig", { "margin.t": sub ? 90 : 56 });
+}
+
+function dlExcel() {
+  const rows = lastData.V.map((v, i) => ({ "V(mL)": Math.round(v * 100) / 100, "pH_1": isFinite(lastData.pH[i]) ? Math.round(lastData.pH[i] * 100) / 100 : null }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "TitrationData");
+  XLSX.writeFile(wb, "titration_data.xlsx");
+}
+async function dlImage(fmt) {
+  const gd = $("fig"), keep = { paper: gd.layout.paper_bgcolor, plot: gd.layout.plot_bgcolor, font: gd.layout.font.color };
+  await Plotly.relayout(gd, { paper_bgcolor: "#ffffff", plot_bgcolor: "#ffffff", "font.color": "#1b1f24", "xaxis.gridcolor": "#e3e6ea", "yaxis.gridcolor": "#e3e6ea" });
+  await Plotly.downloadImage(gd, { format: fmt, filename: "titration_curve", width: 900, height: 640, scale: fmt === "png" ? 2 : 1 });
+  render();
+}
+
+$("lang").addEventListener("change", () => { L = $("lang").value; document.documentElement.lang = L === "中文" ? "zh-Hant" : "en"; buildUI(); });
+buildUI();
+</script>
+</body>
+</html>

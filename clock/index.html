@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>碘鐘反應模擬</title>
+<meta name="description" content="碘鐘（Clock Reaction）反應：濃度效應、溫度效應與物種追蹤（網頁版）。">
+<link rel="icon" href="../logo.png">
+<link rel="stylesheet" href="../assets/sim.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly-basic.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="../assets/num.js"></script>
+<script src="rk45.js"></script>
+<script src="../assets/brand.js"></script>
+<style>
+.eq{font-size:1.15rem;text-align:center;margin:6px 0 2px}
+.plot.short{height:380px}
+.note p{margin:4px 0}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="eq">IO<sub>3</sub><sup>−</sup> + 3 HSO<sub>3</sub><sup>−</sup> → I<sup>−</sup> + 3 SO<sub>4</sub><sup>2−</sup> + 3 H<sup>+</sup></div>
+  <div class="panel">
+    <label for="mode">請選擇模擬類型</label>
+    <select id="mode"><option>濃度效應</option><option>溫度效應</option><option>物種追蹤</option></select>
+    <div id="params"></div>
+    <div id="err" class="err"></div>
+    <label for="drawTime">請輸入最大時間 (s)</label>
+    <input id="drawTime" type="number" step="1">
+  </div>
+  <div id="dlBox" class="panel"><h2>下載模擬數據 (xlsx)</h2><button class="btn secondary" id="dl">下載 xlsx 數據</button></div>
+  <div id="out"></div>
+  <div class="panel note muted" id="notes"></div>
+</div>
+
+<script>
+const APP = "碘鐘反應 (Clock Reaction) 模擬";
+const app = document.getElementById("app");
+app.prepend(Brand.about(APP, "以 Arrhenius 速率常數與三物種速率式模擬碘鐘反應，探討濃度與溫度對反應時間與平均速率的影響。"));
+app.prepend(Brand.header(APP));
+app.append(Brand.footer(APP));
+
+const A = 1.3e8, Ea = 3.33e4, R = 8.314, STOP = 0.01;
+const TAB10 = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
+const TEVAL = Array.from({ length: 3001 }, (_, i) => i * 0.1); // 與 np.arange(0, 300.1, 0.1) 相同
+const $ = id => document.getElementById(id);
+const HSO3 = "[HSO<sub>3</sub><sup>−</sup>]", IO3 = "[IO<sub>3</sub><sup>−</sup>]", RBAR = "r̄";
+
+function fmtNumber(x) {
+  if (x === 0) return "0";
+  const ax = Math.abs(x);
+  if (ax < 0.01 || ax >= 100) { const e = Math.floor(Math.log10(ax)); return `${(x / 10 ** e).toFixed(3)}×10<sup>${e}</sup>`; }
+  return x.toFixed(3);
+}
+const pyFloat = x => Number.isInteger(x) ? x.toFixed(1) : String(x);
+const kOf = T => A * Math.exp(-Ea / (R * (T + 273.15)));
+
+function simulate(T, y0) {
+  const k = kOf(T);
+  const s = RK45.solveIVP((t, y) => { const r = k * y[0] * y[1] * y[2]; return [-r, -3 * r, 3 * r]; }, [0, 300], y0, TEVAL);
+  let e = s.y[1].findIndex(v => v <= STOP * y0[1]);
+  if (e < 0) e = s.t.length - 1;
+  return { t: s.t, IO3: s.y[0], HSO3: s.y[1], H: s.y[2], tEnd: s.t[e], hEnd: s.y[1][e], ioEnd: s.y[0][e] };
+}
+
+const FIELDS = {
+  "濃度效應": [["temp", "請輸入反應溫度 (攝氏)", 25.0, 1, 0, 100], ["io3str", "請輸入 [IO₃⁻] 初始濃度 (M, 多個以逗號分隔)", "0.01,0.02,0.03,0.04,0.05"], ["hso3", "請輸入 [HSO₃⁻] 初始濃度 (M)", 0.005, 0.001], ["h", "請輸入 [H⁺] 初始濃度 (M)", 0.01, 0.001]],
+  "溫度效應": [["tmin", "請輸入最低溫度 (°C)", 15.0, 1], ["tmax", "請輸入最高溫度 (°C)", 35.0, 1], ["io3", "請輸入 [IO₃⁻] 初始濃度 (M)", 0.03, 0.001], ["hso3", "請輸入 [HSO₃⁻] 初始濃度 (M)", 0.005, 0.001], ["h", "請輸入 [H⁺] 初始濃度 (M)", 0.01, 0.001]],
+  "物種追蹤": [["temp", "請輸入反應溫度 (攝氏)", 25.0, 1, 0, 100], ["io3", "請輸入 [IO₃⁻] 初始濃度 (M)", 0.03, 0.001], ["hso3", "請輸入 [HSO₃⁻] 初始濃度 (M)", 0.005, 0.001], ["h", "請輸入 [H⁺] 初始濃度 (M)", 0.01, 0.001]],
+};
+
+let drawTouched = false, state = null;
+function buildParams() {
+  const m = $("mode").value;
+  $("params").innerHTML = (m === "溫度效應" ? `<p class="muted"><strong>溫度效應模擬</strong>：請設定各物質的初始濃度及溫度範圍</p>` : "") +
+    FIELDS[m].map(([id, lab, def, step, mn, mx]) => typeof def === "string"
+      ? `<label for="p_${id}">${lab}</label><input type="text" id="p_${id}" value="${def}">`
+      : `<label for="p_${id}">${lab}</label><input type="number" id="p_${id}" value="${def}" step="${step}"${mn !== undefined ? ` min="${mn}" max="${mx}"` : ""}>`).join("");
+  $("params").querySelectorAll("input").forEach(i => i.addEventListener("input", () => { drawTouched = false; run(); }));
+  drawTouched = false;
+  const out = $("out");
+  if (m === "物種追蹤") {
+    out.innerHTML = `<div class="panel"><h2>物種追蹤 - 濃度隨時間變化圖</h2><div class="plot" id="figS"></div></div>`;
+  } else {
+    out.innerHTML = `
+      <div class="panel"><h2>1. 繪製 [HSO₃⁻] 與時間關係圖</h2><div class="plot" id="fig1"></div></div>
+      <div class="panel"><h2>2. 計算平均反應速率 r̄</h2><div class="plot" id="fig2"></div></div>
+      <div class="panel"><h2>3. 繪製 r̄ 與自變數關係圖</h2>${m === "濃度效應" ? `<label for="xchoice">請選擇 x 軸：</label><select id="xchoice"><option>初始濃度 (對應 [IO₃⁻]₀)</option><option>平均濃度 (對應 [IO₃⁻]avg)</option></select>` : ""}<div class="plot short" id="fig3"></div></div>
+      ${m === "濃度效應"
+        ? `<div class="panel"><h2>4. 乘冪擬合 (r̄ = a × [X]ᵇ)</h2><div id="w4" class="err"></div><div class="plot short" id="fig4"></div></div>
+           <div class="panel"><h2>5. 對數作圖 (log–log)</h2><div id="w5" class="err"></div><div class="plot short" id="fig5"></div></div>`
+        : `<div class="panel"><h2>4. 半對數作圖 (log(r) vs. 1/T)</h2><div id="w4" class="err"></div><div class="plot short" id="fig4"></div></div>`}`;
+    if ($("xchoice")) $("xchoice").addEventListener("change", run);
+  }
+  $("dlBox").hidden = m === "物種追蹤";
+  $("notes").innerHTML = `<p><strong>平均速率</strong>：r̄(HSO₃⁻) = ([HSO₃⁻]₀ − [HSO₃⁻]<sub>終止</sub>) ÷ 反應時間</p>` +
+    (m === "濃度效應" ? `<p><strong>平均濃度</strong>：[IO₃⁻]<sub>avg</sub> = ([IO₃⁻]₀ + [IO₃⁻]<sub>終止</sub>) ÷ 2</p>` : m === "溫度效應" ? `<p>固定濃度模擬：不計算濃度平均值。</p>` : "") +
+    `<p>終止判定：[HSO₃⁻] 降到初始值的 1% 時視為反應終止（藍色出現）。數值解法與原版相同（RK45，rtol=10⁻³、atol=10⁻⁶）。</p>`;
+  run();
+}
+
+const val = id => parseFloat($("p_" + id).value);
+const grid = (extra = {}) => Brand.layout(Object.assign({}, extra));
+
+function run() {
+  const m = $("mode").value;
+  $("err").textContent = "";
+  let series, labels = [], hso3_0, temps = null, tempC = null;
+  if (m === "濃度效應") {
+    tempC = Math.min(100, Math.max(0, val("temp")));
+    const io3 = $("p_io3str").value.split(",").map(s => Number(s.trim()));
+    if (io3.some(v => !isFinite(v) || $("p_io3str").value.trim() === "")) { $("err").textContent = "請輸入正確的 [IO₃⁻] 濃度數值，並以逗號分隔。"; return; }
+    hso3_0 = val("hso3");
+    series = io3.map(a => simulate(tempC, [a, hso3_0, val("h")]));
+    state = { m, series, io3, hso3_0, tempC };
+  } else if (m === "溫度效應") {
+    const lo = val("tmin"), hi = val("tmax");
+    if (lo > hi) { $("err").textContent = "最低溫度不能大於最高溫度。"; return; }
+    temps = Num.linspace(lo, hi, 5); hso3_0 = val("hso3");
+    series = temps.map(T => simulate(T, [val("io3"), hso3_0, val("h")]));
+    state = { m, series, temps, hso3_0 };
+  } else {
+    tempC = Math.min(100, Math.max(0, val("temp"))); hso3_0 = val("hso3");
+    series = [simulate(tempC, [val("io3"), hso3_0, val("h")])];
+    state = { m, series, hso3_0, tempC };
+  }
+  const defDraw = 1.2 * Math.max(...series.map(s => s.tEnd));
+  if (!drawTouched) $("drawTime").value = +defDraw.toFixed(6);
+  const draw = parseFloat($("drawTime").value) || defDraw;
+  if (m === "物種追蹤") return drawSpecies(draw);
+
+  const sfx = m === "濃度效應" ? ` (${pyFloat(tempC)}°C)` : " (溫度效應)";
+  const rbar = series.map(s => s.tEnd > 0 ? (hso3_0 - s.hEnd) / s.tEnd : 0);
+  const lab = (i, withR) => {
+    const s = series[i];
+    const head = m === "濃度效應" ? `(${i + 1}) ${IO3}<sub>0</sub>=${fmtNumber(state.io3[i])}` : `(${i + 1}) T=${temps[i].toFixed(1)}°C`;
+    return `${head}, t<sub>end</sub>=${s.tEnd.toFixed(1)} s` + (withR ? `, ${RBAR}=${fmtNumber(Math.abs(rbar[i]))}` : "");
+  };
+  const xaxis = { title: "<b>時間 (s)</b>", range: [0, draw], dtick: 10 };
+  const curves = (withR, op) => series.flatMap((s, i) => {
+    const c = TAB10[i % 10];
+    const tr = [{ x: s.t, y: s.HSO3, mode: "lines", line: { color: c }, opacity: op, name: lab(i, withR) },
+      { x: [s.tEnd], y: [s.hEnd], mode: "markers+text", marker: { color: c, size: 8, opacity: 0.6 }, text: [String(i + 1)], textposition: "top center", showlegend: false, hoverinfo: "skip" }];
+    if (withR) tr.push({ x: [0, s.tEnd], y: [hso3_0, s.hEnd], mode: "lines", line: { color: c, dash: "dash" }, opacity: 0.7, showlegend: false, hoverinfo: "skip" });
+    return tr;
+  });
+  Plotly.react("fig1", curves(false, 0.6), grid({ title: { text: `<b>${HSO3} 與時間關係圖${sfx}</b>` }, xaxis, yaxis: { title: `<b>${HSO3} (M)</b>` }, legend: { x: 0.99, xanchor: "right", y: 0.99 } }), Brand.config);
+  Plotly.react("fig2", curves(true, 0.35), grid({ title: { text: `<b>${HSO3} 與時間關係圖 (含 ${RBAR})${sfx}</b>` }, xaxis, yaxis: { title: `<b>${HSO3} (M)</b>` }, legend: { x: 0.99, xanchor: "right", y: 0.99 } }), Brand.config);
+
+  const P = Brand.prussian();
+  const pts = (x, y) => ({ x, y, mode: "markers+text", marker: { color: P, size: 9, opacity: 0.6 }, text: x.map((_, i) => String(i + 1)), textposition: "top center", showlegend: false });
+  if (m === "濃度效應") {
+    const avg = $("xchoice").value.startsWith("平均");
+    const X = series.map((s, i) => avg ? (state.io3[i] + s.ioEnd) / 2 : state.io3[i]), Y = rbar.map(Math.abs);
+    const xl = avg ? `${IO3}<sub>avg</sub>` : `${IO3}<sub>0</sub>`;
+    Plotly.react("fig3", [pts(X, Y)], grid({ title: { text: `<b>${RBAR} - ${IO3} 關係圖 (${pyFloat(tempC)}°C)</b>` }, xaxis: { title: `<b>${xl} (M)</b>` }, yaxis: { title: `<b>${RBAR} (M/s)</b>` } }), Brand.config);
+    const ok = X.map((x, i) => x > 0 && Y[i] > 0), Xo = X.filter((_, i) => ok[i]), Yo = Y.filter((_, i) => ok[i]);
+    if (X.length < 2) { $("w4").textContent = "資料點不足，無法進行擬合。"; $("w5").textContent = "資料點不足，無法進行對數作圖。"; Plotly.purge("fig4"); Plotly.purge("fig5"); return; }
+    if (Xo.length < 2) { $("w4").textContent = "有效資料點不足，無法擬合。"; $("w5").textContent = "有效資料點不足，無法進行對數作圖。"; Plotly.purge("fig4"); Plotly.purge("fig5"); return; }
+    $("w4").textContent = ""; $("w5").textContent = "";
+    // 乘冪擬合（無權重，與 curve_fit 預設相同）
+    const { a, b } = Num.powerFit(Xo, Yo, Xo.map(() => 1));
+    const pw = x => a * Math.pow(x, b), mean = Yo.reduce((s, v) => s + v, 0) / Yo.length;
+    const r2 = 1 - Yo.reduce((s, v, i) => s + (v - pw(Xo[i])) ** 2, 0) / Yo.reduce((s, v) => s + (v - mean) ** 2, 0);
+    const xmin = Math.min(...Xo), xmax = Math.max(...Xo), xl2 = Num.linspace(0, xmax * 1.2, 300);
+    const s1 = xl2.filter(x => x < xmin), s2 = xl2.filter(x => x >= xmin && x <= xmax), s3 = xl2.filter(x => x > xmax);
+    const dash = seg => ({ x: seg, y: seg.map(pw), mode: "lines", line: { color: P, dash: "dash" }, opacity: 0.5, showlegend: false, hoverinfo: "skip" });
+    Plotly.react("fig4", [pts(Xo, Yo), ...(s1.length > 1 ? [dash(s1)] : []),
+      { x: s2, y: s2.map(pw), mode: "lines", line: { color: P }, name: `${RBAR} = a × [X]<sup>b</sup>, R<sup>2</sup> = ${fmtNumber(r2)}<br>a = ${fmtNumber(a)}, b = ${fmtNumber(b)}` },
+      ...(s3.length > 1 ? [dash(s3)] : [])],
+      grid({ title: { text: `<b>乘冪擬合結果 (${pyFloat(tempC)}°C)</b>` }, xaxis: { title: `<b>${xl} (M)</b>` }, yaxis: { title: `<b>${RBAR} (M/s)</b>` }, legend: { x: 0.02, y: 0.98 } }), Brand.config);
+    // log–log（自然對數，無權重）
+    const lx = Xo.map(Math.log), ly = Yo.map(Math.log), { p } = Num.polyfit(lx, ly, 1), [sl, ic] = p;
+    const my = ly.reduce((s, v) => s + v, 0) / ly.length;
+    const r2l = 1 - ly.reduce((s, v, i) => s + (v - (sl * lx[i] + ic)) ** 2, 0) / ly.reduce((s, v) => s + (v - my) ** 2, 0);
+    const lo = Math.min(...lx), hi = Math.max(...lx), mg = (hi - lo) * 0.05, xs = Num.linspace(lo - mg, hi + mg, 300);
+    const f = x => sl * x + ic, seg = (arr, d) => ({ x: arr, y: arr.map(f), mode: "lines", line: { color: P, dash: d ? "dash" : "solid" }, opacity: d ? 0.5 : 1, showlegend: false, hoverinfo: "skip" });
+    const a1 = xs.filter(x => x < lo), a2 = xs.filter(x => x >= lo && x <= hi), a3 = xs.filter(x => x > hi);
+    Plotly.react("fig5", [pts(lx, ly), ...(a1.length > 1 ? [seg(a1, 1)] : []),
+      Object.assign(seg(a2, 0), { showlegend: true, name: `log(r) = log(k) + n·log(x), R<sup>2</sup> = ${fmtNumber(r2l)}<br>log(k) = ${fmtNumber(ic)}, n = ${fmtNumber(sl)}` }),
+      ...(a3.length > 1 ? [seg(a3, 1)] : [])],
+      grid({ title: { text: `<b>對數作圖 (log–log) (${pyFloat(tempC)}°C)</b>` }, xaxis: { title: `<b>log(${xl})</b>` }, yaxis: { title: `<b>log(${RBAR})</b>` }, legend: { x: 0.02, y: 0.98 } }), Brand.config);
+  } else {
+    const Y = rbar.map(Math.abs);
+    Plotly.react("fig3", [pts(temps, Y)], grid({ title: { text: `<b>${RBAR} - T 關係圖</b>` }, xaxis: { title: "<b>溫度 (°C)</b>" }, yaxis: { title: `<b>${RBAR} (M/s)</b>` } }), Brand.config);
+    $("w4").textContent = "";
+    const x = temps.map(T => 1 / (T + 273.15)), y = rbar.map(Math.log);
+    if (y.some(v => !isFinite(v))) { $("w4").textContent = "平均速率含 0 或負值，無法取對數。"; Plotly.purge("fig4"); return; }
+    const { p } = Num.polyfit(x, y, 1), [sl, ic] = p, my = y.reduce((s, v) => s + v, 0) / y.length;
+    const r2 = 1 - y.reduce((s, v, i) => s + (v - (sl * x[i] + ic)) ** 2, 0) / y.reduce((s, v) => s + (v - my) ** 2, 0);
+    const xs = Num.linspace(Math.min(...x), Math.max(...x), 300);
+    Plotly.react("fig4", [pts(x, y), { x: xs, y: xs.map(v => sl * v + ic), mode: "lines", line: { color: P },
+      name: `log(r) = log(A) − (Ea/R)(1/T), R<sup>2</sup>=${fmtNumber(r2)}<br>log(A)=${fmtNumber(ic)}, Ea=${fmtNumber(-sl * R / 1000)} (kJ/mol)` }],
+      grid({ title: { text: "<b>半對數作圖：log(r) vs. 1/T（溫度效應）</b>" }, xaxis: { title: "<b>1/T (1/K)</b>", exponentformat: "e" }, yaxis: { title: "<b>log(r)</b>" }, legend: { x: 0.98, xanchor: "right", y: 0.98 } }), Brand.config);
+  }
+}
+
+function drawSpecies(draw) {
+  const s = state.series[0];
+  Plotly.react("figS", [
+    { x: s.t, y: s.HSO3, name: HSO3, mode: "lines", line: { color: Brand.dark() ? "#4caf50" : "green" }, opacity: 0.8 },
+    { x: s.t, y: s.IO3, name: IO3, mode: "lines", line: { color: Brand.dark() ? "#6ea8ff" : "blue" }, opacity: 0.8 },
+    { x: s.t, y: s.H, name: "[H<sup>+</sup>]", mode: "lines", line: { color: Brand.dark() ? "#ff6b6b" : "red" }, opacity: 0.8 },
+    { x: [s.tEnd, s.tEnd], y: [0, 1], yaxis: "y2", name: `t<sub>end</sub> = ${s.tEnd.toFixed(1)} s`, mode: "lines", line: { color: "gray", dash: "dash" } },
+  ], Brand.layout({
+    title: { text: `<b>物種追蹤 (T = ${pyFloat(state.tempC)}°C)</b><br><span style="font-size:12px">IO<sub>3</sub><sup>−</sup> + 3 HSO<sub>3</sub><sup>−</sup> → I<sup>−</sup> + 3 SO<sub>4</sub><sup>2−</sup> + 3 H<sup>+</sup></span>` },
+    margin: { t: 76 }, xaxis: { title: "<b>時間 (s)</b>", range: [0, draw] }, yaxis: { title: "<b>濃度 (M)</b>" },
+    yaxis2: { overlaying: "y", range: [0, 1], visible: false }, legend: { orientation: "h", x: 0.5, xanchor: "center", y: -0.22 },
+  }), Brand.config);
+}
+
+function downloadXlsx() {
+  const wb = XLSX.utils.book_new();
+  state.series.forEach((s, i) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(s.t.map((t, j) => ({
+    "time (s)": t, "[HSO3⁻] (M)": s.HSO3[j], "[IO3⁻] (M)": s.IO3[j], "[H⁺] (M)": s.H[j] }))), `Series ${i + 1}`));
+  XLSX.writeFile(wb, "simulation_data.xlsx");
+}
+
+$("mode").addEventListener("change", buildParams);
+$("drawTime").addEventListener("input", () => { drawTouched = true; run(); });
+$("dl").onclick = downloadXlsx;
+buildParams();
+</script>
+</body>
+</html>
