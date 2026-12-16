@@ -34,7 +34,8 @@ Email：<a href="mailto:${EMAIL}">${EMAIL}</a></p>
     footer(appName) {
       const f = document.createElement("footer");
       f.innerHTML = `© ${YEAR} <strong>${AUTHOR}</strong>。<span class="n"></span> 僅供授權範圍內使用；未經同意請勿重製、散布、改作、商用或移除作者資訊。<br>
-聯絡與支持：<a href="${LINE}" target="_blank" rel="noopener">Line 社群</a>｜<a href="${SUPPORT}" target="_blank" rel="noopener">Portaly</a>｜<a href="mailto:${EMAIL}">${EMAIL}</a>`;
+聯絡與支持：<a href="${LINE}" target="_blank" rel="noopener">Line 社群</a>｜<a href="${SUPPORT}" target="_blank" rel="noopener">Portaly</a>｜<a href="mailto:${EMAIL}">${EMAIL}</a><br>
+本頁使用開源套件：<a href="https://github.com/plotly/plotly.js" target="_blank" rel="noopener">Plotly.js</a>（MIT）、<a href="https://github.com/SheetJS/sheetjs" target="_blank" rel="noopener">SheetJS</a>（Apache-2.0），版權屬各自作者。`;
       f.querySelector(".n").textContent = appName;
       return f;
     },
