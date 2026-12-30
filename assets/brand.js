@@ -1,7 +1,7 @@
 // 品牌區塊：頁首、關於與版權、頁尾（對應 crazyrm_license.py）
 (function () {
   const AUTHOR = "超狂阿明 (CrazyRM)";
-  const EMAIL = "crazyrm01@gmail.com";
+  const EMAIL = "crazyrm05@gmail.com";
   const LINE = "https://bit.ly/crazyrmline";
   const SUPPORT = "https://portaly.cc/CrazyRM/support";
   const YEAR = new Date().getFullYear();
